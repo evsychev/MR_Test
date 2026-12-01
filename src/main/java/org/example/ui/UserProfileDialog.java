@@ -12,7 +12,7 @@ final class UserProfileDialog {
     private static final Color TEXT = new Color(235, 240, 245, 242);
     private static final Color MUTED = new Color(181, 190, 201, 225);
 
-    void draw(Graphics2D graphics, PanelUiLayout layout, UserProfile profile, String hoveredTarget) {
+    void draw(Graphics2D graphics, PanelUiLayout layout, UserProfile profile, String hoveredTarget, boolean localized, boolean placing, String payload, org.example.banner.BannerScene.Status status, boolean hasLibrary) {
         graphics.setColor(new Color(7, 10, 13, 155));
         graphics.fillRect(0, 0, layout.logicalWidth, layout.pixelHeight);
         int left = 50;
@@ -55,6 +55,39 @@ final class UserProfileDialog {
         drawLanguage(graphics, layout.russianButton, "ru", hoveredTarget);
         drawLanguage(graphics, layout.englishButton, "en", hoveredTarget);
 
+        var field = layout.bannerText;
+        graphics.setColor("banner-text".equals(hoveredTarget) ? new Color(61, 110, 165) : new Color(60, 67, 76));
+        graphics.fillRoundRect(field.x, field.y, field.width, field.height, 12, 12);
+        graphics.setColor(TEXT);
+        String content = payload.isBlank() ? Messages.text("banner.content") : payload;
+        graphics.drawString(PanelText.fit(graphics, content, field.width - 32), field.x + 16, field.y + 33);
+        var add = layout.addBanner;
+        graphics.setColor(localized && "add-banner".equals(hoveredTarget)
+                ? new Color(61, 110, 165) : new Color(60, 67, 76));
+        graphics.fillRoundRect(add.x, add.y, add.width, add.height, 14, 14);
+        graphics.setColor(localized ? TEXT : MUTED);
+        graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 21));
+        String caption = Messages.text(placing ? "banner.cancel" : "banner.add");
+        graphics.drawString(caption, add.x + (add.width - graphics.getFontMetrics().stringWidth(caption)) / 2,
+                add.y + 35);
+        if (placing || status != org.example.banner.BannerScene.Status.READY) {
+            graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 18));
+            String key = switch (status) {
+                case UNCONFIGURED -> "banner.setup";
+                case STORAGE_ERROR -> "banner.storageError";
+                case SAVING -> "banner.saving";
+                default -> "banner.locate";
+            };
+            String hint = Messages.text(placing ? "banner.aim" : key);
+            graphics.drawString(PanelText.fit(graphics, hint, width - 68), add.x, add.y - 14);
+        }
+
+        if (hasLibrary && !placing) {
+            BannerDeletionDialog.button(graphics, layout.deleteBanner, Messages.text("banner.deleteOne"),
+                    "remove-banner".equals(hoveredTarget));
+            BannerDeletionDialog.button(graphics, layout.deleteAllBanners, Messages.text("banner.deleteAll"),
+                    "remove-all-banners".equals(hoveredTarget));
+        }
         var button = layout.profileReset;
         graphics.setColor("profile-reset".equals(hoveredTarget)
                 ? new Color(61, 110, 165) : new Color(60, 67, 76));

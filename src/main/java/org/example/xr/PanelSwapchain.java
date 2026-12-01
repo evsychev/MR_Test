@@ -53,6 +53,11 @@ record PanelSwapchain(XrSwapchain handle, XrSwapchainImageVulkanKHR.Buffer image
             width = Math.max(width, configViews.get(index).recommendedImageRectWidth());
             height = Math.max(height, configViews.get(index).recommendedImageRectHeight());
         }
+        return create(session, swapchainFormat, width, height, viewCount, stack, resources);
+    }
+
+    static PanelSwapchain create(XrSession session, long swapchainFormat, int width, int height,
+                                 int viewCount, MemoryStack stack, SessionResources resources) {
         var swapchainInfo = XrSwapchainCreateInfo.calloc(stack)
                 .type$Default().usageFlags(XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT)
                 .format(swapchainFormat).sampleCount(1).width(width).height(height)
@@ -63,7 +68,8 @@ record PanelSwapchain(XrSwapchain handle, XrSwapchainImageVulkanKHR.Buffer image
         resources.defer(() -> check(xrDestroySwapchain(swapchain), "destroy swapchain"));
         IntBuffer swapchainImageCount = stack.ints(0);
         check(xrEnumerateSwapchainImages(swapchain, swapchainImageCount, null), "count Vulkan swapchain images");
-        XrSwapchainImageVulkanKHR.Buffer swapchainImages = XrSwapchainImageVulkanKHR.calloc(swapchainImageCount.get(0), stack);
+        XrSwapchainImageVulkanKHR.Buffer swapchainImages = XrSwapchainImageVulkanKHR.calloc(swapchainImageCount.get(0));
+        resources.defer(swapchainImages::free);
         swapchainImages.forEach(XrSwapchainImageVulkanKHR::type$Default);
         check(XR10.nxrEnumerateSwapchainImages(swapchain,
                 swapchainImageCount.get(0), MemoryUtil.memAddress(swapchainImageCount),

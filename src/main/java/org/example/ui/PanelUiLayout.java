@@ -21,6 +21,10 @@ final class PanelUiLayout {
     final Rectangle closeButton;
     final Rectangle userButton;
     final Rectangle profileReset;
+    final Rectangle addBanner;
+    final Rectangle deleteBanner;
+    final Rectangle deleteAllBanners;
+    final Rectangle bannerText;
     final Rectangle russianButton;
     final Rectangle englishButton;
     final Rectangle pageHeading;
@@ -46,6 +50,14 @@ final class PanelUiLayout {
         russianButton = new Rectangle(84, 736, 156, 54);
         englishButton = new Rectangle(252, 736, 156, 54);
         profileReset = new Rectangle(84, pixelHeight - 218, 224, 56);
+        addBanner = new Rectangle(84, profileReset.y - 70, 300, 56);
+        int right = profileReset.x + (logicalWidth - 168 + 12) / 2;
+        int buttonWidth = logicalWidth - 84 - right;
+        deleteBanner = new Rectangle(right, addBanner.y, buttonWidth, 56);
+        deleteAllBanners = new Rectangle(right, profileReset.y, buttonWidth, 56);
+        addBanner.width = Math.min(addBanner.width, buttonWidth);
+        profileReset.width = Math.min(profileReset.width, buttonWidth);
+        bannerText = new Rectangle(84, addBanner.y - 112, logicalWidth - 168, 52);
         int navigationTop = CORNER_RESIZE_SIZE + 1;
         int navigationButtonSize = toolbar.y + toolbar.height - navigationTop;
         previousPage = new Rectangle(panel.x, navigationTop, navigationButtonSize, navigationButtonSize);

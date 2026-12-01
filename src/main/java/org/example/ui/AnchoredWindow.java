@@ -40,6 +40,7 @@ public final class AnchoredWindow {
     private int resizeVerticalSign;
 
     private final Quaternionf inverseAnchor = new Quaternionf();
+    private final Vector2f pointerHit = new Vector2f();
     private final Vector3f localOrigin = new Vector3f();
     private final Vector3f localDirection = new Vector3f();
 
@@ -79,6 +80,10 @@ public final class AnchoredWindow {
     UserAppState snapshot(String selectedId, java.util.Set<String> expandedIds, int scrollOffset) {
         return new UserAppState(widthMeters, expandedHeightMeters, userOffset.x, userOffset.y, userOffset.z,
                 minimized, selectedId, java.util.Set.copyOf(expandedIds), scrollOffset);
+    }
+
+    public boolean coversPointer(Vector3f origin, Quaternionf orientation) {
+        return intersectRay(origin, orientation, pointerHit);
     }
 
     boolean intersectRay(Vector3f rayOrigin, Quaternionf rayOrientation, Vector2f panelPoint) {

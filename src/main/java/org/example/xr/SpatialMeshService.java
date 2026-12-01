@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.lwjgl.openxr.FBSpatialEntity;
@@ -45,10 +46,12 @@ final class SpatialMeshService implements AutoCloseable {
     private static final long QUERY_TIMEOUT_NANOS = 10_000_000_000L;
 
     private final XrSession session;
-    private final Map<Long, XrSpace> pendingMeshRequests = new HashMap<>();
+    private record PendingComponent(XrSpace space, int type) {}
+    private final Map<Long, PendingComponent> pendingMeshRequests = new HashMap<>();
     private final List<XrSpace> ownedSpaces = new ArrayList<>();
     private final List<MeshSnapshot> meshes = new ArrayList<>();
     private boolean queryStarted;
+    private boolean queryComplete;
     private boolean leftControllerNearMesh;
     private boolean rightControllerNearMesh;
 
@@ -88,6 +91,7 @@ final class SpatialMeshService implements AutoCloseable {
             } else if (event.type() == FBSpatialEntityQuery.XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB) {
                 XrEventDataSpaceQueryCompleteFB complete =
                         XrEventDataSpaceQueryCompleteFB.create(event.address());
+                queryComplete = true;
                 if (complete.result() == XR_SUCCESS) {
                     LOGGER.info("Local spatial entity query {} completed", complete.requestId());
                 } else {
@@ -161,45 +165,45 @@ final class SpatialMeshService implements AutoCloseable {
             return;
         }
 
-        XrSpaceComponentStatusFB status = XrSpaceComponentStatusFB.calloc(stack).type$Default();
-        result = FBSpatialEntity.xrGetSpaceComponentStatusFB(space,
-                METASpatialEntityMesh.XR_SPACE_COMPONENT_TYPE_TRIANGLE_MESH_META, status);
-        if (result == XR_SUCCESS && status.enabled()) {
-            readTriangleMesh(space, stack);
-            return;
-        }
-        if (result != XR_SUCCESS && result != FBSpatialEntity.XR_ERROR_SPACE_COMPONENT_NOT_ENABLED_FB
-                && result != FBSpatialEntity.XR_ERROR_SPACE_COMPONENT_STATUS_PENDING_FB) {
-            LOGGER.warn("Could not read triangle mesh component status for entity {}: {}", space.address(), result);
-            return;
-        }
+        enableComponent(space, FBSpatialEntity.XR_SPACE_COMPONENT_TYPE_LOCATABLE_FB, stack);
+    }
 
-        XrSpaceComponentStatusSetInfoFB statusInfo = XrSpaceComponentStatusSetInfoFB.calloc(stack)
-                .type$Default()
-                .componentType(METASpatialEntityMesh.XR_SPACE_COMPONENT_TYPE_TRIANGLE_MESH_META)
-                .enabled(true)
-                .timeout(QUERY_TIMEOUT_NANOS);
-        LongBuffer requestId = stack.mallocLong(1);
-        result = FBSpatialEntity.xrSetSpaceComponentStatusFB(space, statusInfo, requestId);
+    private void enableComponent(XrSpace space, int type, MemoryStack stack) {
+        var status = XrSpaceComponentStatusFB.calloc(stack).type$Default();
+        int result = FBSpatialEntity.xrGetSpaceComponentStatusFB(space, type, status);
+        if (result == XR_SUCCESS && status.enabled() && !status.changePending()) {
+            componentReady(space, type, stack);
+            return;
+        }
+        var info = XrSpaceComponentStatusSetInfoFB.calloc(stack).type$Default()
+                .componentType(type).enabled(true).timeout(QUERY_TIMEOUT_NANOS);
+        var request = stack.mallocLong(1);
+        result = FBSpatialEntity.xrSetSpaceComponentStatusFB(space, info, request);
         if (result == FBSpatialEntity.XR_ERROR_SPACE_COMPONENT_STATUS_ALREADY_SET_FB) {
-            readTriangleMesh(space, stack);
-        } else if (result == XR_SUCCESS) {
-            pendingMeshRequests.put(requestId.get(0), space);
-            LOGGER.debug("Requested triangle mesh for spatial entity {}", space.address());
+            componentReady(space, type, stack);
+        } else if (result == XR_SUCCESS || result == FBSpatialEntity.XR_ERROR_SPACE_COMPONENT_STATUS_PENDING_FB) {
+            pendingMeshRequests.put(space.address(), new PendingComponent(space, type));
         } else {
-            LOGGER.warn("Could not enable triangle mesh for spatial entity {}: {}", space.address(), result);
+            LOGGER.warn("Could not enable mesh component {} on space {}: {}", type, space.address(), result);
         }
     }
 
     private void completeMeshRequest(XrEventDataSpaceSetStatusCompleteFB event, MemoryStack stack) {
-        XrSpace space = pendingMeshRequests.remove(event.requestId());
-        if (space == null || event.componentType() != METASpatialEntityMesh.XR_SPACE_COMPONENT_TYPE_TRIANGLE_MESH_META) {
-            return;
-        }
+        var pending = pendingMeshRequests.get(event.space());
+        if (pending == null || pending.type() != event.componentType()) return;
+        pendingMeshRequests.remove(event.space());
         if (event.result() == XR_SUCCESS && event.enabled()) {
-            readTriangleMesh(space, stack);
+            componentReady(pending.space(), pending.type(), stack);
         } else {
-            LOGGER.warn("Could not enable spatial mesh for entity {}: {}", space.address(), event.result());
+            LOGGER.warn("Mesh component {} on space {} unavailable: {}", pending.type(), event.space(), event.result());
+        }
+    }
+
+    private void componentReady(XrSpace space, int type, MemoryStack stack) {
+        if (type == FBSpatialEntity.XR_SPACE_COMPONENT_TYPE_LOCATABLE_FB) {
+            enableComponent(space, METASpatialEntityMesh.XR_SPACE_COMPONENT_TYPE_TRIANGLE_MESH_META, stack);
+        } else {
+            readTriangleMesh(space, stack);
         }
     }
 
@@ -255,10 +259,15 @@ final class SpatialMeshService implements AutoCloseable {
                 maxZ = Math.max(maxZ, vertex.z());
             }
             for (int index = 0; index < actualIndexCount; index++) {
-                triangleIndices[index] = indices.get(index);
+                int vertex = indices.get(index);
+                if (vertex < 0 || vertex >= actualVertexCount) {
+                    LOGGER.warn("Ignoring spatial mesh with invalid index {}", vertex);
+                    return;
+                }
+                triangleIndices[index] = vertex;
             }
             meshes.add(new MeshSnapshot(space, positions, triangleIndices,
-                    minX, minY, minZ, maxX, maxY, maxZ));
+                    minX, minY, minZ, maxX, maxY, maxZ, new Matrix4f()));
             LOGGER.info("Spatial triangle mesh loaded: {} vertices, {} indices, local bounds [{}, {}, {}] to [{}, {}, {}]",
                     actualVertexCount, actualIndexCount, minX, minY, minZ, maxX, maxY, maxZ);
         } finally {
@@ -267,8 +276,26 @@ final class SpatialMeshService implements AutoCloseable {
         }
     }
 
-    List<MeshSnapshot> meshes() {
-        return List.copyOf(meshes);
+    private final List<MeshSnapshot> located = new ArrayList<>();
+
+    List<MeshSnapshot> locateMeshes(XrSpace appSpace, long displayTime, MemoryStack stack) {
+        located.clear();
+        var location = XrSpaceLocation.calloc(stack).type$Default();
+        long valid = XR10.XR_SPACE_LOCATION_POSITION_VALID_BIT | XR10.XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        for (var mesh : meshes) {
+            if (XR10.xrLocateSpace(mesh.space(), appSpace, displayTime, location) != XR_SUCCESS
+                    || (location.locationFlags() & valid) != valid) continue;
+            var p = location.pose().position$();
+            var q = location.pose().orientation();
+            mesh.appFromMesh().translationRotate(p.x(), p.y(), p.z(), q.x(), q.y(), q.z(), q.w());
+            located.add(mesh);
+        }
+        return located;
+    }
+
+    boolean occlusionReady() {
+        // Avoid flashing QR layers through walls while the scan loads or its space is unlocatable.
+        return queryComplete && pendingMeshRequests.isEmpty() && located.size() == meshes.size();
     }
 
     boolean updateControllerProximity(Vector3f leftPosition, boolean leftActive,
@@ -339,6 +366,6 @@ final class SpatialMeshService implements AutoCloseable {
 
     record MeshSnapshot(XrSpace space, float[] positions, int[] indices,
                         float minX, float minY, float minZ,
-                        float maxX, float maxY, float maxZ) {
+                        float maxX, float maxY, float maxZ, Matrix4f appFromMesh) {
     }
 }

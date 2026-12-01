@@ -14,6 +14,18 @@ final class SearchKeyboard {
     private boolean russianLayout;
     private boolean visible;
 
+    private final boolean qrInput;
+    private boolean uppercase;
+
+    SearchKeyboard() { this(false); }
+
+    SearchKeyboard(boolean qrInput) { this.qrInput = qrInput; }
+
+    private void append(String value) {
+        String next = text + value;
+        if (!qrInput || next.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 256) text = next;
+    }
+
     boolean visible() {
         return visible;
     }
@@ -54,11 +66,12 @@ final class SearchKeyboard {
                         text = text.substring(0, text.length() - 1);
                     }
                 }
-                case "SPACE" -> text += " ";
+                case "SPACE" -> append(" ");
+                case "SHIFT" -> uppercase = !uppercase;
                 case "CLEAR" -> text = "";
                 case "DONE" -> visible = false;
                 case "LANGUAGE" -> russianLayout = !russianLayout;
-                default -> text += key.action.toLowerCase(Locale.ROOT);
+                default -> append(uppercase ? key.action : key.action.toLowerCase(Locale.ROOT));
             }
             return;
         }
@@ -70,7 +83,9 @@ final class SearchKeyboard {
         graphics.fillRoundRect(20, panelY, logicalWidth - 40, HEIGHT - 20, 22, 22);
         graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 23));
         graphics.setColor(new Color(220, 228, 237, 215));
-        graphics.drawString(Messages.format("keyboard.title", russianLayout ? "RU" : "EN"), 42, panelY + 34);
+        String title = qrInput ? (text.isEmpty() ? Messages.text("banner.content") : text)
+                : Messages.format("keyboard.title", russianLayout ? "RU" : "EN");
+        graphics.drawString(PanelText.fit(graphics, title, logicalWidth - 84), 42, panelY + 34);
 
         keys.clear();
         String[] rows = russianLayout
@@ -109,6 +124,13 @@ final class SearchKeyboard {
         drawKey(graphics, "CLEAR", actionX, actionY, utilityWidth, keyHeight, hoveredId);
         actionX += utilityWidth + actionGap;
         drawKey(graphics, "DONE", actionX, actionY, utilityWidth, keyHeight, hoveredId);
+        if (qrInput) {
+            String[] symbols = {"SHIFT", ":", "/", ".", "-", "_", "?", "=", "&", "%", "#", "+", "@"};
+            int keyWidth = (contentWidth - (symbols.length - 1) * gap) / symbols.length;
+            for (int i = 0; i < symbols.length; i++) {
+                drawKey(graphics, symbols[i], 40 + i * (keyWidth + gap), actionY + 54, keyWidth, 42, hoveredId);
+            }
+        }
     }
 
     private void drawKey(Graphics2D graphics, String action, int x, int y, int width, int height,
@@ -121,6 +143,7 @@ final class SearchKeyboard {
         graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, action.length() > 1 ? 18 : 25));
         String label = switch (action) {
             case "BACKSPACE" -> "⌫";
+            case "SHIFT" -> uppercase ? "⬆" : "⇧";
             case "SPACE" -> Messages.text("keyboard.space");
             case "CLEAR" -> Messages.text("keyboard.clear");
             case "DONE" -> Messages.text("keyboard.done");

@@ -5,6 +5,8 @@ import java.nio.file.Path;
 import java.util.Set;
 
 import org.example.profile.UserProfile;
+import org.example.banner.LocalBannerScene;
+import org.lwjgl.openxr.XrEventDataReferenceSpaceChangePending;
 import org.example.render.VulkanPanelRenderer;
 import org.example.state.ProfileStateStore;
 import org.example.ui.AnchoredWindow;
@@ -39,7 +41,7 @@ final class OpenXrSessionRuntime {
 
     static void runSessionLifecycle(XrInstance instance, long systemId, Set<String> extensions,
                                             boolean vulkanEnable2Available, boolean vulkanEnableAvailable,
-                                            boolean spatialMeshAvailable) {
+                                            boolean spatialMeshAvailable, int maxLayers) {
         ByteBuffer stackMemory = MemoryUtil.memAlloc(1024 * 1024);
         try {
             try (MemoryStack stack = MemoryStack.create(stackMemory).push();
@@ -87,16 +89,37 @@ final class OpenXrSessionRuntime {
                 LOGGER.info("XR Vulkan panel renderer initialized");
                 AnchoredWindow anchoredWindow = new AnchoredWindow();
                 var profile = UserProfile.loadMock();
-                var store = ProfileStateStore.open(profile.id(), Path.of(System.getProperty("user.home"), ".mr-test", "state.db"));
+                Path database = Path.of(System.getProperty("user.home"), ".mr-test", "state.db");
+                var store = ProfileStateStore.open(profile.id(), database);
                 resources.defer(store::close);
                 TechnicalObjectTreeUI treeUi = new TechnicalObjectTreeUI(panel.width(), panel.height(), anchoredWindow, profile, store);
                 resources.defer(treeUi::close);
 
-                boolean running = false;
-                boolean exiting = false;
+                XrSpace stage = null;
+                if (System.getProperty("mr.site") == null) {
+                    spaceInfo.referenceSpaceType(XR_REFERENCE_SPACE_TYPE_STAGE);
+                    int result = xrCreateReferenceSpace(session, spaceInfo, spaceHandle);
+                    if (result == XR_SUCCESS) {
+                        var stageSpace = new XrSpace(spaceHandle.get(0), session);
+                        resources.defer(() -> check(xrDestroySpace(stageSpace), "destroy stage space"));
+                        stage = stageSpace;
+                    } else if (result != XR_ERROR_REFERENCE_SPACE_UNSUPPORTED) {
+                        LOGGER.warn("Could not create banner stage space: OpenXR result {}", result);
+                    }
+                }
+                var bannerScene = LocalBannerScene.open(database, profile.id(), stage != null);
+                resources.defer(bannerScene::close);
+                int bannerLimit = maxLayers - 1 - (passthroughLayer == null ? 0 : 1);
                 SpatialMeshService spatialMeshService = spatialMeshAvailable
                         ? new SpatialMeshService(session) : null;
                 if (spatialMeshService != null) resources.defer(spatialMeshService::close);
+                var banners = new WorldBannerLayers(session, graphics, panel.format(), bannerScene, bannerLimit, stage, spatialMeshService);
+                resources.defer(banners::close);
+                if (bannerLimit > 0) treeUi.setBannerScene(bannerScene);
+                else if (bannerScene instanceof org.example.banner.BannerLibrary library) treeUi.setBannerLibrary(library);
+
+                boolean running = false;
+                boolean exiting = false;
                 try {
                     XrEventDataBuffer event = XrEventDataBuffer.calloc(stack);
                     while (!exiting) {
@@ -120,8 +143,16 @@ final class OpenXrSessionRuntime {
                                 } else if (state == XR_SESSION_STATE_STOPPING && running) {
                                     check(xrEndSession(session), "end OpenXR session");
                                     running = false;
+                                    banners.invalidate();
                                 } else if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING) {
                                     exiting = true;
+                                }
+                            }
+                            if (event.type() == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
+                                var change = XrEventDataReferenceSpaceChangePending.create(event.address());
+                                if (change.referenceSpaceType() == XR_REFERENCE_SPACE_TYPE_LOCAL
+                                        || (stage != null && change.referenceSpaceType() == XR_REFERENCE_SPACE_TYPE_STAGE)) {
+                                    banners.spaceChanging(change.changeTime());
                                 }
                             }
                             if (spatialMeshService != null) {
@@ -132,7 +163,7 @@ final class OpenXrSessionRuntime {
                         }
                         if (running) {
                             OpenXrFrameLoop.runFrame(session, appSpace, panel,
-                                    renderer, passthroughLayer, inputHandler, anchoredWindow, treeUi,
+                                    renderer, passthroughLayer, inputHandler, anchoredWindow, treeUi, banners,
                                     environmentBlendMode);
                         } else {
                             Thread.sleep(10);

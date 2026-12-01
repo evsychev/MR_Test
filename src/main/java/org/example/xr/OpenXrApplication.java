@@ -120,7 +120,7 @@ public final class OpenXrApplication {
                 LOGGER.info("Spatial mesh query enabled: {}", spatialMeshAvailable);
                 LOGGER.info("Available OpenXR extensions: {}", extensions.size());
                 OpenXrSessionRuntime.runSessionLifecycle(instance, systemId.get(0), extensions, vulkanEnable2Available,
-                        vulkanEnableAvailable, spatialMeshAvailable);
+                        vulkanEnableAvailable, spatialMeshAvailable, systemProperties.graphicsProperties().maxLayerCount());
             } finally {
                 check(xrDestroyInstance(instance), "destroy OpenXR instance");
             }

@@ -1,6 +1,13 @@
 package org.example.ui;
 
 import org.example.tree.TreeRows;
+import org.example.banner.BannerScene;
+import org.example.banner.BannerLibrary;
+import org.example.banner.LocalBannerScene;
+import org.joml.Vector3fc;
+import org.joml.Quaternionfc;
+import java.util.List;
+import java.util.ArrayList;
 
 import org.example.profile.UserProfile;
 import org.example.state.ProfileStateStore;
@@ -34,6 +41,106 @@ class PanelInteractionTest {
     private void click(TechnicalObjectTreeUI ui, int x, int y) {
         sample(ui, x, y, true);
         sample(ui, x, y, false);
+    }
+
+    @Test void profilePlacesOnceAtThePreviewPoseOnlyAfterLocalization() {
+        class Scene implements BannerScene {
+            boolean ready;
+            final List<Quad> placed = new ArrayList<>();
+            public boolean localized() { return ready; }
+            public List<Quad> visible(Vector3fc viewer, int limit) { return List.copyOf(placed); }
+            public void publish(String payload, Vector3fc p, Quaternionfc q, float width) {
+                placed.add(new Quad(payload, new Vector3f(p), new Quaternionf(q), width));
+            }
+            public void observeViewer(Vector3fc p, Quaternionfc q) {}
+            public void resetTracking() { ready = false; }
+            public void close() {}
+        }
+        var profile = UserProfile.loadMock();
+        try (var store = ProfileStateStore.open(profile.id(), directory.resolve("state.db"));
+             var ui = new TechnicalObjectTreeUI(1024, 1536, window, profile, store);
+             var stack = MemoryStack.stackPush()) {
+            var views = XrView.calloc(2, stack);
+            views.forEach(view -> view.pose().orientation().w(1));
+            window.updateFromViews(views);
+            var scene = new Scene();
+            ui.setBannerScene(scene);
+            click(ui, layout.logicalWidth / 2, 52);
+            int bx = layout.addBanner.x + 12;
+            int by = layout.addBanner.y + 12;
+            click(ui, bx, by);
+            assertNull(ui.bannerPreview());
+            scene.ready = true;
+            click(ui, bx, by);
+            assertNotNull(ui.bannerPreview());
+            click(ui, bx, by);
+            assertNull(ui.bannerPreview());
+            assertTrue(scene.placed.isEmpty());
+            click(ui, bx, by);
+            scene.ready = false;
+            sample(ui, layout.logicalWidth + 80, by, true);
+            assertTrue(scene.placed.isEmpty());
+            assertNull(ui.bannerPreview());
+            scene.ready = true;
+            sample(ui, bx, by, false);
+            click(ui, bx, by);
+            sample(ui, layout.logicalWidth + 80, by, false);
+            var preview = ui.bannerPreview();
+            assertNotNull(preview);
+            assertEquals(window.anchorPosition().z - 0.5f, preview.position().z, 1e-5f);
+            sample(ui, layout.logicalWidth + 80, by, true);
+            sample(ui, layout.logicalWidth + 80, by, true);
+            assertNull(ui.bannerPreview());
+            assertEquals(List.of(preview), scene.placed);
+        }
+    }
+
+    @Test void bannerDeletionRequiresASeparateConfirmationAndSurvivesRestart() throws Exception {
+        var path = directory.resolve("state.db");
+        var profile = UserProfile.loadMock();
+        try (var store = ProfileStateStore.open(profile.id(), path);
+             var scene = LocalBannerScene.open(path, profile.id(), true);
+             var ui = new TechnicalObjectTreeUI(1024, 1536, window, profile, store);
+             var stack = MemoryStack.stackPush()) {
+            ui.setBannerScene(scene);
+            var views = XrView.calloc(2, stack);
+            views.forEach(view -> view.pose().orientation().w(1));
+            window.updateFromViews(views);
+            scene.observeStage(new org.joml.Matrix4d());
+            for (int i = 0; i < 6; i++) scene.publish("same payload", new Vector3f(i, 0, -1), aim, .32f);
+            var library = (BannerLibrary) scene;
+            var saved = library.listSaved().join();
+            assertEquals(6, saved.size());
+
+            click(ui, layout.logicalWidth / 2, 52);
+            int top = (layout.pixelHeight - 660) / 2;
+            int footer = top + 600;
+            click(ui, layout.deleteAllBanners.x + 10, layout.deleteAllBanners.y + 20);
+            click(ui, layout.profileReset.x + 15, layout.profileReset.y + 15);
+            assertEquals(saved, library.listSaved().join(), "Underlying controls must not consume modal clicks");
+            click(ui, 120, footer);
+            assertEquals(saved, library.listSaved().join(), "Cancel preserves every banner");
+
+            click(ui, layout.deleteBanner.x + 10, layout.deleteBanner.y + 20);
+            library.listSaved().join(); // Wait for the earlier list query on the same executor.
+            ui.pollTextureUpdate();
+            click(ui, layout.logicalWidth - 100, top + 530);
+            click(ui, 125, top + 120);
+            assertEquals(saved, library.listSaved().join());
+            click(ui, layout.logicalWidth - 130, footer);
+            var remaining = library.listSaved().join();
+            assertEquals(saved.subList(0, 5), remaining, "Only the selected ID on page two is deleted");
+            assertEquals(5, scene.visible(new Vector3f(), 10).size());
+            ui.pollTextureUpdate();
+
+            click(ui, layout.deleteAllBanners.x + 10, layout.deleteAllBanners.y + 20);
+            click(ui, layout.logicalWidth - 130, footer);
+            assertTrue(library.listSaved().join().isEmpty());
+            assertTrue(scene.visible(new Vector3f(), 10).isEmpty());
+        }
+        try (var reopened = LocalBannerScene.open(path, profile.id(), true)) {
+            assertTrue(((BannerLibrary) reopened).listSaved().join().isEmpty());
+        }
     }
 
     @Test void windowAndTreeRespondToPointerRays() {

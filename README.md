@@ -99,3 +99,13 @@ and package the application. Tests use temporary SQLite databases and headless p
 ## Interface language
 
 The interface supports English and Russian. Russian is the default regardless of the system locale. Select Русский or English in User profile to apply and save a personal preference. Reset settings restores the startup language. To set the startup language in an IntelliJ run configuration, add `-Dmr.language=ru` or `-Dmr.language=en` to the VM options. The on-screen keyboard has its own EN/RU input switch. Object names and profile values are displayed as supplied by the data source.
+
+## Local QR banners
+
+Launch the application, open **User profile**, enter optional QR content, select **Add QR banner** and point outside the window to place it. On the next launch with the same profile the app loads the banner from its local SQLite database (`~/.mr-test/state.db`, table `qr_banners`). Aim either controller at a saved QR to read its contents in a card above the banner. The app uses ZXing to decode the visible pixels of the selected QR texture after wall occlusion. The card appears on a successful scan and disappears when the ray leaves. Banners currently belong to the local profile. To display the same virtual banner on a second headset, both devices would need its QR image or creation data and its pose in a shared spatial reference frame.
+
+By default this uses OpenXR STAGE, the configured play area. Restoration at the same physical point depends on the runtime preserving that area's origin and orientation. Use the same simulator environment or physical play area on restart. When using multiple rooms on the same host, select a distinct `-Dmr.room=<room-id>` for each one. If you redefine the play area, use a new room ID. With `-Dmr.site` the optional visual atlas supplies the reference frame instead. See [visual atlas](docs/visual-atlas.md) or [инструкция на русском](docs/visual-atlas.ru.md).
+
+### Wall occlusion
+
+The QR preview and saved QR banners use the runtime's scanned triangle mesh for occlusion when available. Solid surfaces hide the covered part of the QR, and scanned openings let it show through. Both eyes contribute to one conservative coverage mask for each banner. For Meta XR Simulator, select an environment that supplies a spatial mesh. Surfaces missing from the scan cannot occlude banners.

@@ -4,6 +4,8 @@ import java.awt.Graphics2D;
 import java.nio.ByteBuffer;
 import java.util.List;
 
+import org.example.banner.BannerScene;
+import org.example.banner.BannerLibrary;
 import org.example.profile.UserProfile;
 import org.example.state.ProfileStateStore;
 import org.example.state.UserAppState;
@@ -72,12 +74,33 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
     private boolean previousRightSelect;
     private int activeGestureHand = -1;
     private boolean dirty = true;
+    private SearchKeyboard bannerKeyboard = new SearchKeyboard(true);
+    private final BannerPlacement placement = new BannerPlacement();
+    private BannerScene banners;
+    private BannerLibrary library;
+    private final BannerDeletionDialog deletionDialog;
+    private boolean bannerLocalized;
+    private BannerScene.Status bannerStatus = BannerScene.Status.UNCONFIGURED;
+
+    public void setBannerScene(BannerScene banners) {
+        this.banners = banners;
+        this.library = banners instanceof BannerLibrary saved ? saved : null;
+    }
+
+    public void setBannerLibrary(BannerLibrary library) {
+        this.library = library;
+    }
+
+    public BannerScene.Quad bannerPreview() {
+        return placement.preview();
+    }
 
     public TechnicalObjectTreeUI(int pixelWidth, int pixelHeight, AnchoredWindow window,
                                  UserProfile profile, ProfileStateStore store) {
         treeData = TechnicalObjectTreeDataSource.loadTree();
         this.pixelHeight = pixelHeight;
         layout = new PanelUiLayout(pixelWidth, pixelHeight);
+        deletionDialog = new BannerDeletionDialog(layout);
         logicalWidth = layout.logicalWidth;
         this.store = store;
         this.userProfile = profile;
@@ -96,6 +119,7 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
     }
 
     public ByteBuffer pollTextureUpdate() {
+        dirty |= deletionDialog.poll();
         if (!dirty) return null;
         var pixels = texture.paint(layout, graphics -> ScopedValue.where(Messages.ACTIVE, Messages.locale(language)).run(() -> draw(graphics)));
         dirty = false;
@@ -105,7 +129,15 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
     private void draw(Graphics2D graphics) {
         if (lastMinimized) chrome.drawMinimized(graphics, layout, hoveredId);
         else drawWindow(graphics);
-        if (userProfileOpen) userProfileDialog.draw(graphics, layout, userProfile, hoveredId);
+        if (userProfileOpen) {
+            userProfileDialog.draw(graphics, layout, userProfile, hoveredId, bannerLocalized, placement.hand() >= 0, bannerKeyboard.text(), bannerStatus, library != null);
+            if (bannerKeyboard.visible()) bannerKeyboard.draw(graphics, logicalWidth, pixelHeight, hoveredId);
+            if (deletionDialog.open()) {
+                graphics.setColor(new java.awt.Color(0, 0, 0, 160));
+                graphics.fill(layout.panel);
+                deletionDialog.draw(graphics, hoveredId);
+            }
+        }
     }
 
     public void updateInteraction(boolean leftSelect, Vector3f leftPosition, Quaternionf leftOrientation,
@@ -124,6 +156,44 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
         // Prefer the explicitly selected right pointer to avoid applying a tree toggle twice.
         if (leftSelect && rightSelect) {
             leftClick = false;
+        }
+        var status = banners == null ? BannerScene.Status.UNCONFIGURED : banners.status();
+        dirty |= userProfileOpen && status != bannerStatus;
+        bannerStatus = status;
+        boolean localized = status == BannerScene.Status.READY || status == BannerScene.Status.SAVING;
+        if (bannerLocalized != localized) {
+            bannerLocalized = localized;
+            if (!localized) placement.end();
+            dirty = true;
+        }
+        if (placement.hand() >= 0) {
+            boolean left = placement.hand() == 0;
+            var origin = left ? leftPosition : rightPosition;
+            var orientation = left ? leftOrientation : rightOrientation;
+            boolean valid = left ? leftPoseValid : rightPoseValid;
+            placement.aim(valid, origin, orientation);
+            var hit = left ? leftHit : rightHit;
+            boolean overPanel = valid && window.intersectRay(origin, orientation, hit);
+            String target = overPanel ? targetAt(layout.toLogicalX(hit.x, window.widthMeters()),
+                    layout.toPixelY(hit.y, window.heightMeters())) : "";
+            dirty |= !hoveredId.equals(target);
+            hoveredId = target;
+            if (valid && (left ? leftClick : rightClick)) {
+                if (!overPanel) {
+                    var quad = placement.preview();
+                    banners.publish(quad.payload(), quad.position(), quad.orientation(), quad.width());
+                    placement.end();
+                    userProfileOpen = false;
+                    dirty = true;
+                } else if ("add-banner".equals(target) || "profile-close".equals(target)) {
+                    placement.end();
+                    userProfileOpen = !"profile-close".equals(target);
+                    dirty = true;
+                }
+            }
+            previousLeftSelect = leftSelect;
+            previousRightSelect = rightSelect;
+            return;
         }
         if (swipeHand >= 0) {
             boolean left = swipeHand == 0;
@@ -231,7 +301,16 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
     }
 
     private void activate(String target, int hand, Vector2f hit, int x, int y) {
+        if (deletionDialog.open()) {
+            deletionDialog.activate(target, library);
+            dirty = true;
+            return;
+        }
         switch (target) {
+            case "remove-banner", "remove-all-banners" -> {
+                bannerKeyboard.hide();
+                deletionDialog.open(target.equals("remove-all-banners"), library);
+            }
             case "previous-page" -> navigate(-1);
             case "next-page" -> navigate(1);
             case "move" -> {
@@ -253,6 +332,7 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
             case "user-profile" -> {
                 if (window.minimized()) window.toggleMinimized();
                 searchKeyboard.hide();
+                bannerKeyboard = new SearchKeyboard(true);
                 userProfileOpen = true;
             }
             case "language-ru", "language-en" -> {
@@ -267,13 +347,18 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
                 userProfileOpen = false;
                 persistState();
             }
+            case "banner-text" -> bannerKeyboard.show();
+            case "add-banner" -> {
+                bannerKeyboard.hide();
+                placement.begin(hand, bannerKeyboard.text());
+            }
             case "profile-close" -> userProfileOpen = false;
             case "details-close" -> detailsNode = null;
             case "details-previous" -> detailsPage = Math.max(0, detailsPage - 1);
             case "details-next" -> detailsPage = Math.min(detailsDialog.pageCount(detailsNode) - 1, detailsPage + 1);
             case "search" -> searchKeyboard.show();
             default -> {
-                if (target.startsWith("key-")) searchKeyboard.activate(x, y);
+                if (target.startsWith("key-")) (userProfileOpen ? bannerKeyboard : searchKeyboard).activate(x, y);
                 else if (target.equals("page-body") || target.startsWith("row-") || target.startsWith("expand-")) {
                     swipeHand = hand;
                     pressX = x;
@@ -317,8 +402,16 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
 
     private String targetAt(int x, int y) {
         if (userProfileOpen) {
+            if (deletionDialog.open()) return deletionDialog.targetAt(x, y);
+            if (bannerKeyboard.occupies(y, pixelHeight)) return bannerKeyboard.targetAt(x, y);
+            if (library != null && placement.hand() < 0) {
+                if (layout.deleteBanner.contains(x, y)) return "remove-banner";
+                if (layout.deleteAllBanners.contains(x, y)) return "remove-all-banners";
+            }
+            if (layout.bannerText.contains(x, y)) return "banner-text";
             if (layout.russianButton.contains(x, y)) return "language-ru";
             if (layout.englishButton.contains(x, y)) return "language-en";
+            if (layout.addBanner.contains(x, y)) return bannerLocalized ? "add-banner" : "user-profile-dialog";
             if (layout.profileReset.contains(x, y)) return "profile-reset";
             return x >= logicalWidth - 124 && x <= logicalWidth - 52 && y >= 130 && y <= 202
                     ? "profile-close" : "user-profile-dialog";

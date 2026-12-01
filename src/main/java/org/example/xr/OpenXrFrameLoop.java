@@ -50,7 +50,7 @@ final class OpenXrFrameLoop {
                          VulkanPanelRenderer renderer,
                          XrPassthroughLayerFB passthroughLayer,
                          SpatialInputHandler inputHandler, AnchoredWindow anchoredWindow,
-                         TechnicalObjectTreeUI treeUi,
+                         TechnicalObjectTreeUI treeUi, WorldBannerLayers banners,
                          int environmentBlendMode) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             long currentFrame = ++frameCounter;
@@ -58,7 +58,7 @@ final class OpenXrFrameLoop {
             check(xrWaitFrame(session, XrFrameWaitInfo.calloc(stack).type$Default(), frameState), "wait for frame");
             check(xrBeginFrame(session, XrFrameBeginInfo.calloc(stack).type$Default()), "begin frame");
             inputHandler.update(frameState.predictedDisplayTime(), appSpace, stack);
-            PointerBuffer layers = stack.mallocPointer(2);
+            PointerBuffer layers = stack.mallocPointer(2 + org.example.render.QrAtlas.COLUMNS * org.example.render.QrAtlas.ROWS);
             boolean rendered = false;
             int locatedViewCount = 0;
             int acquiredImageIndex = -1;
@@ -74,6 +74,7 @@ final class OpenXrFrameLoop {
                 locatedViewCount = locatedCount.get(0);
                 views.limit(locatedViewCount);
                 anchoredWindow.updateFromViews(views);
+                boolean tracked = banners.observe(views, viewState.viewStateFlags(), frameState.predictedDisplayTime(), appSpace, stack);
                 treeUi.updateInteraction(
                         inputHandler.leftSelectPressed(), inputHandler.leftPosition(),
                         inputHandler.leftOrientation(), inputHandler.leftPoseValid(),
@@ -106,6 +107,8 @@ final class OpenXrFrameLoop {
                             .flags(XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT);
                     layers.put(passthroughComposition.address());
                 }
+                if (tracked) banners.append(appSpace, frameState.predictedDisplayTime(), layers, stack,
+                        treeUi.bannerPreview(), inputHandler, anchoredWindow);
                 if (!anchoredWindow.closed()) {
                     var quadSubImage = XrSwapchainSubImage.calloc(stack)
                             .swapchain(panel.handle()).imageArrayIndex(0)
