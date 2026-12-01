@@ -21,6 +21,7 @@ public final class AnchoredWindow {
     private static final float ANCHOR_TOP_OFFSET_METERS = 0.92f;
     private static final float RAY_LENGTH_METERS = 4.0f;
 
+    private final Vector3f viewPosition = new Vector3f();
     private final Vector3f anchorPosition = new Vector3f();
     private final Quaternionf anchorOrientation = new Quaternionf();
     private final Vector3f userOffset = new Vector3f();
@@ -30,10 +31,9 @@ public final class AnchoredWindow {
     private float widthMeters = DEFAULT_WIDTH_METERS;
     private float expandedHeightMeters = EXPANDED_HEIGHT_METERS;
     private Gesture gesture = Gesture.NONE;
-    private final Vector3f gesturePlanePosition = new Vector3f();
-    private final Quaternionf gesturePlaneOrientation = new Quaternionf();
-    private final Vector3f gestureStartWorldHit = new Vector3f();
-    private final Vector3f gestureStartUserOffset = new Vector3f();
+    private final Vector2f gestureStartHit = new Vector2f();
+    private final Vector2f gestureHit = new Vector2f();
+    private final Vector2f gestureStartOffset = new Vector2f();
     private float gestureStartWidth;
     private float gestureStartHeight;
     private int resizeHorizontalSign;
@@ -54,20 +54,23 @@ public final class AnchoredWindow {
         var firstPose = views.get(0).pose();
         var firstPosition = firstPose.position$();
         var firstOrientation = firstPose.orientation();
-        anchorPosition.set(firstPosition.x(), firstPosition.y(), firstPosition.z());
+        viewPosition.set(firstPosition.x(), firstPosition.y(), firstPosition.z());
         anchorOrientation.set(firstOrientation.x(), firstOrientation.y(), firstOrientation.z(), firstOrientation.w())
                 .normalize();
 
         if (views.remaining() > 1) {
             var secondPosition = views.get(1).pose().position$();
-            anchorPosition.add(secondPosition.x(), secondPosition.y(), secondPosition.z()).mul(0.5f);
+            viewPosition.add(secondPosition.x(), secondPosition.y(), secondPosition.z()).mul(0.5f);
         }
 
         inverseAnchor.set(anchorOrientation).conjugate();
-        localOrigin.set(ANCHOR_LEFT_OFFSET_METERS, ANCHOR_TOP_OFFSET_METERS, -ANCHOR_DISTANCE_METERS)
-                .add(userOffset).rotate(anchorOrientation);
-        anchorPosition.add(localOrigin);
+        updateAnchorPosition();
         initialized = true;
+    }
+
+    private void updateAnchorPosition() {
+        anchorPosition.set(ANCHOR_LEFT_OFFSET_METERS, ANCHOR_TOP_OFFSET_METERS, -ANCHOR_DISTANCE_METERS)
+                .add(userOffset).rotate(anchorOrientation).add(viewPosition);
     }
 
     void restore(UserAppState state) {
@@ -93,102 +96,62 @@ public final class AnchoredWindow {
     }
 
     boolean intersectRayPlane(Vector3f rayOrigin, Quaternionf rayOrientation, Vector2f panelPoint) {
-        if (!initialized || closed) {
-            return false;
-        }
-        localOrigin.set(rayOrigin).sub(anchorPosition).rotate(inverseAnchor);
+        if (!intersectViewPlane(rayOrigin, rayOrientation, panelPoint)) return false;
+        panelPoint.set(panelPoint.x - (ANCHOR_LEFT_OFFSET_METERS + userOffset.x),
+                ANCHOR_TOP_OFFSET_METERS + userOffset.y - panelPoint.y);
+        return true;
+    }
+
+    /** Intersects the current view plane in headset coordinates (+X right, +Y up). */
+    private boolean intersectViewPlane(Vector3f rayOrigin, Quaternionf rayOrientation, Vector2f point) {
+        if (!initialized || closed) return false;
+        localOrigin.set(rayOrigin).sub(viewPosition).rotate(inverseAnchor);
         localDirection.set(0, 0, -1).rotate(rayOrientation).rotate(inverseAnchor);
-        if (Math.abs(localDirection.z) < 0.0001f) {
-            return false;
-        }
-        float distance = -localOrigin.z / localDirection.z;
-        if (distance < 0.0f || distance > RAY_LENGTH_METERS) {
-            return false;
-        }
-        panelPoint.set(localOrigin.x + localDirection.x * distance,
-                -(localOrigin.y + localDirection.y * distance));
+        if (Math.abs(localDirection.z) < 0.0001f) return false;
+        float planeZ = -ANCHOR_DISTANCE_METERS + userOffset.z;
+        float distance = (planeZ - localOrigin.z) / localDirection.z;
+        if (distance < 0.0f || distance > RAY_LENGTH_METERS) return false;
+        point.set(localOrigin.x + localDirection.x * distance, localOrigin.y + localDirection.y * distance);
         return true;
     }
 
     void beginMove(float panelX, float panelY) {
-        gesture = Gesture.MOVE;
-        beginGesturePlane(panelX, panelY);
+        beginGesture(Gesture.MOVE, panelX, panelY);
     }
 
     void beginResize(float panelX, float panelY, int horizontalSign, int verticalSign) {
-        gesture = Gesture.RESIZE;
-        beginGesturePlane(panelX, panelY);
+        beginGesture(Gesture.RESIZE, panelX, panelY);
         resizeHorizontalSign = horizontalSign;
         resizeVerticalSign = verticalSign;
     }
 
-    private void beginGesturePlane(float panelX, float panelY) {
-        gesturePlanePosition.set(anchorPosition);
-        gesturePlaneOrientation.set(anchorOrientation);
+    private void beginGesture(Gesture type, float panelX, float panelY) {
+        gesture = type;
         gestureStartWidth = widthMeters;
         gestureStartHeight = expandedHeightMeters;
-        gestureStartUserOffset.set(userOffset);
-        gestureStartWorldHit.set(panelX, -panelY, 0.0f).rotate(gesturePlaneOrientation).add(gesturePlanePosition);
+        gestureStartOffset.set(userOffset.x, userOffset.y);
+        gestureStartHit.set(ANCHOR_LEFT_OFFSET_METERS + userOffset.x + panelX,
+                ANCHOR_TOP_OFFSET_METERS + userOffset.y - panelY);
     }
 
     void updateGestureFromRay(Vector3f rayOrigin, Quaternionf rayOrientation) {
-        if (gesture == Gesture.NONE) {
-            return;
-        }
-        Vector3f hit = new Vector3f();
-        if (!intersectGesturePlane(rayOrigin, rayOrientation, hit)) {
-            return;
-        }
-        Vector3f movement = hit.sub(gestureStartWorldHit).rotate(new Quaternionf(gesturePlaneOrientation).conjugate());
-        float deltaX = movement.x;
-        float deltaY = -movement.y;
+        if (gesture == Gesture.NONE || !intersectViewPlane(rayOrigin, rayOrientation, gestureHit)) return;
+        float dx = gestureHit.x - gestureStartHit.x;
+        float dy = gestureHit.y - gestureStartHit.y;
         if (gesture == Gesture.MOVE) {
-            Vector3f desiredUserOffset = new Vector3f(gestureStartUserOffset)
-                    .add(new Vector3f(deltaX, -deltaY, 0.0f).rotate(gesturePlaneOrientation)
-                            .rotate(new Quaternionf(anchorOrientation).conjugate()));
-            Vector3f offsetChange = new Vector3f(desiredUserOffset).sub(userOffset);
-            userOffset.set(desiredUserOffset);
-            anchorPosition.add(offsetChange.rotate(anchorOrientation));
+            userOffset.x = gestureStartOffset.x + dx;
+            userOffset.y = gestureStartOffset.y + dy;
         } else {
-            float previousWidth = widthMeters;
-            widthMeters = clamp(gestureStartWidth + resizeHorizontalSign * deltaX,
+            widthMeters = clamp(gestureStartWidth + resizeHorizontalSign * dx,
                     MIN_WIDTH_METERS, MAX_WIDTH_METERS);
-            float widthDelta = widthMeters - previousWidth;
+            if (resizeHorizontalSign < 0) userOffset.x = gestureStartOffset.x + gestureStartWidth - widthMeters;
             if (!minimized) {
-                float previousHeight = expandedHeightMeters;
-                float resizedHeight = clamp(gestureStartHeight + resizeVerticalSign * deltaY,
+                expandedHeightMeters = clamp(gestureStartHeight - resizeVerticalSign * dy,
                         MIN_HEIGHT_METERS, MAX_HEIGHT_METERS);
-                float heightDelta = resizedHeight - previousHeight;
-                if (resizeVerticalSign < 0) {
-                    anchorPosition.add(new Vector3f(0.0f, heightDelta, 0.0f).rotate(anchorOrientation));
-                    userOffset.add(0.0f, heightDelta, 0.0f);
-                }
-                expandedHeightMeters = resizedHeight;
-            }
-            if (resizeHorizontalSign < 0) {
-                float anchorDeltaX = -widthDelta;
-                anchorPosition.add(new Vector3f(anchorDeltaX, 0.0f, 0.0f).rotate(anchorOrientation));
-                userOffset.add(anchorDeltaX, 0.0f, 0.0f);
+                if (resizeVerticalSign < 0) userOffset.y = gestureStartOffset.y + expandedHeightMeters - gestureStartHeight;
             }
         }
-    }
-
-    private boolean intersectGesturePlane(Vector3f rayOrigin, Quaternionf rayOrientation, Vector3f hit) {
-        Quaternionf inverseOrientation = new Quaternionf(gesturePlaneOrientation).conjugate();
-        Vector3f localOrigin = new Vector3f(rayOrigin).sub(gesturePlanePosition).rotate(inverseOrientation);
-        Vector3f localDirection = new Vector3f(0.0f, 0.0f, -1.0f)
-                .rotate(rayOrientation).rotate(inverseOrientation);
-        if (Math.abs(localDirection.z) < 0.0001f) {
-            return false;
-        }
-        float distance = -localOrigin.z / localDirection.z;
-        if (distance < 0.0f || distance > RAY_LENGTH_METERS) {
-            return false;
-        }
-        hit.set(localOrigin.x + localDirection.x * distance,
-                localOrigin.y + localDirection.y * distance, 0.0f)
-                .rotate(gesturePlaneOrientation).add(gesturePlanePosition);
-        return true;
+        updateAnchorPosition();
     }
 
     void endGesture() {
