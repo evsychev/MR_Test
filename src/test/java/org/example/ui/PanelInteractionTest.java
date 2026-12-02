@@ -273,6 +273,30 @@ class PanelInteractionTest {
         }
     }
 
+    @Test void profileTransparencyRespondsToClicksAndCapturedDragsAndSurvivesRestart() {
+        var profile = UserProfile.loadMock();
+        var path = directory.resolve("state.db");
+        try (var store = ProfileStateStore.open(profile.id(), path);
+             var ui = new TechnicalObjectTreeUI(1024, 1536, window, profile, store);
+             var stack = MemoryStack.stackPush()) {
+            var views = XrView.calloc(2, stack);
+            views.forEach(view -> view.pose().orientation().w(1));
+            window.updateFromViews(views);
+            click(ui, (int) layout.userButton.getCenterX(), (int) layout.userButton.getCenterY());
+            var slider = layout.transparencySlider;
+            int y = (int) slider.getCenterY();
+            click(ui, slider.x + 2, y);
+            assertEquals(0, store.state().transparency());
+            sample(ui, (int) slider.getCenterX(), y, true);
+            sample(ui, slider.x + slider.width + 10, y + 100, true);
+            sample(ui, slider.x + slider.width + 10, y + 100, false);
+            assertEquals(UserAppState.MAX_TRANSPARENCY, store.state().transparency());
+        }
+        try (var store = ProfileStateStore.open(profile.id(), path)) {
+            assertEquals(UserAppState.MAX_TRANSPARENCY, store.state().transparency());
+        }
+    }
+
     @Test void keyboardCanSwitchLanguagesAndEnterDigits() {
         var keyboard = new SearchKeyboard();
         var image = new java.awt.image.BufferedImage(1024, 1536, java.awt.image.BufferedImage.TYPE_INT_ARGB);
@@ -293,8 +317,8 @@ class PanelInteractionTest {
 
     @Test void panelProducesPremultipliedRgbaForVulkan() {
         try (var texture = new PanelTexture(layout.pixelWidth, layout.pixelHeight)) {
-            var pixels = texture.paint(layout, g -> {
-                g.setColor(new java.awt.Color(255, 128, 0, 128));
+            var pixels = texture.paint(layout, 50, g -> {
+                g.setColor(new java.awt.Color(255, 128, 0));
                 g.fillRect(30, 30, 100, 100);
             });
             int pixel = (60 * layout.pixelWidth + 60) * 4;
@@ -303,6 +327,16 @@ class PanelInteractionTest {
             assertEquals(0, pixels.get(pixel + 2));
             assertEquals(128, Byte.toUnsignedInt(pixels.get(pixel + 3)));
             assertEquals(0, pixels.getInt(0));
+            var opaque = texture.paint(layout, 0, g -> {});
+            assertEquals(255, Byte.toUnsignedInt(opaque.get(pixel + 3)));
+            var faint = texture.paint(layout, UserAppState.MAX_TRANSPARENCY, g -> {
+                g.setColor(java.awt.Color.WHITE);
+                g.fill(layout.panel);
+            });
+            int alpha = Byte.toUnsignedInt(faint.get(pixel + 3));
+            assertEquals(77, alpha);
+            assertEquals(alpha, Byte.toUnsignedInt(faint.get(pixel)));
+            assertEquals(0, faint.getInt(0));
         }
     }
 

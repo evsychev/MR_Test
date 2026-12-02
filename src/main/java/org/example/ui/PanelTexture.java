@@ -19,7 +19,7 @@ final class PanelTexture implements AutoCloseable {
                 .order(ByteOrder.BIG_ENDIAN);
     }
 
-    ByteBuffer paint(PanelUiLayout layout, Consumer<Graphics2D> painter) {
+    ByteBuffer paint(PanelUiLayout layout, int transparency, Consumer<Graphics2D> painter) {
         Graphics2D graphics = image.createGraphics();
         try {
             graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -33,7 +33,15 @@ final class PanelTexture implements AutoCloseable {
             Shape originalClip = graphics.getClip();
             graphics.clip(layout.roundedPanelClip());
 
+            // Composite the finished window as one layer, so overlapping widgets share the same opacity.
+            graphics.setColor(new Color(36, 39, 43));
+            graphics.fill(layout.panel);
             painter.accept(graphics);
+            if (transparency > 0) {
+                graphics.setComposite(AlphaComposite.DstIn);
+                graphics.setColor(new Color(0, 0, 0, Math.round(255f * (100 - transparency) / 100)));
+                graphics.fill(layout.panel);
+            }
             graphics.setClip(originalClip);
         } finally {
             graphics.dispose();

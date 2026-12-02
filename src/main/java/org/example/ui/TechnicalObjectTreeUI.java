@@ -64,11 +64,13 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
     private TechnicalObject detailsNode;
     private boolean userProfileOpen;
     private String language;
+    private int transparency;
+    private boolean draggingTransparency;
     private String lastClickedNodeId;
     private long lastNodeClickNanos;
     private int detailsPage;
     private int treeScrollOffset;
-    private int activeScrollHand = -1;
+    private int activeControlHand = -1;
     private float scrollGrabOffsetY;
     private boolean previousLeftSelect;
     private boolean previousRightSelect;
@@ -112,6 +114,7 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
     private void restoreState(UserAppState saved) {
         window.restore(saved);
         language = saved.language();
+        transparency = saved.transparency();
         lastMinimized = window.minimized();
         selectedId = saved.selectedNodeId().isBlank() ? treeData.selectedId() : saved.selectedNodeId();
         treeRows = new TreeRows(treeData.roots(), saved.expandedNodeIds());
@@ -121,7 +124,7 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
     public ByteBuffer pollTextureUpdate() {
         dirty |= deletionDialog.poll();
         if (!dirty) return null;
-        var pixels = texture.paint(layout, graphics -> ScopedValue.where(Messages.ACTIVE, Messages.locale(language)).run(() -> draw(graphics)));
+        var pixels = texture.paint(layout, transparency, graphics -> ScopedValue.where(Messages.ACTIVE, Messages.locale(language)).run(() -> draw(graphics)));
         dirty = false;
         return pixels;
     }
@@ -130,7 +133,7 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
         if (lastMinimized) chrome.drawMinimized(graphics, layout, window.widthMeters(), hoveredId);
         else drawWindow(graphics);
         if (userProfileOpen) {
-            userProfileDialog.draw(graphics, layout, userProfile, hoveredId, bannerLocalized, placement.hand() >= 0, bannerKeyboard.text(), bannerStatus, library != null);
+            userProfileDialog.draw(graphics, layout, userProfile, hoveredId, bannerLocalized, placement.hand() >= 0, bannerKeyboard.text(), bannerStatus, library != null, transparency);
             if (bannerKeyboard.visible()) bannerKeyboard.draw(graphics, logicalWidth, pixelHeight, hoveredId);
             if (deletionDialog.open()) {
                 graphics.setColor(new java.awt.Color(0, 0, 0, 160));
@@ -203,21 +206,24 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
             previousRightSelect = rightSelect;
             return;
         }
-        if (activeScrollHand >= 0) {
+        if (activeControlHand >= 0) {
             int previousOffset = treeScrollOffset;
-            boolean held = activeScrollHand == 0 ? leftSelect : rightSelect;
-            boolean poseValid = activeScrollHand == 0 ? leftPoseValid : rightPoseValid;
-            Vector3f position = activeScrollHand == 0 ? leftPosition : rightPosition;
-            Quaternionf orientation = activeScrollHand == 0 ? leftOrientation : rightOrientation;
+            boolean held = activeControlHand == 0 ? leftSelect : rightSelect;
+            boolean poseValid = activeControlHand == 0 ? leftPoseValid : rightPoseValid;
+            Vector3f position = activeControlHand == 0 ? leftPosition : rightPosition;
+            Quaternionf orientation = activeControlHand == 0 ? leftOrientation : rightOrientation;
             if (held && poseValid && window.intersectRayPlane(position, orientation, activeScrollHit)) {
-                scrollTreeFromThumb(layout.toPixelY(activeScrollHit.y, window.heightMeters()));
+                if (draggingTransparency) updateTransparency(layout.toLogicalX(activeScrollHit.x, window.widthMeters()));
+                else scrollTreeFromThumb(layout.toPixelY(activeScrollHit.y, window.heightMeters()));
             } else if (!held) {
-                LOGGER.info("Tree scrollbar drag released at row offset {}", treeScrollOffset);
-                activeScrollHand = -1;
+
+                activeControlHand = -1;
                 persistState();
             }
-            dirty |= previousOffset != treeScrollOffset || !"tree-scroll".equals(hoveredId);
-            hoveredId = "tree-scroll";
+            String target = draggingTransparency ? "transparency" : "tree-scroll";
+            dirty |= previousOffset != treeScrollOffset || !target.equals(hoveredId);
+            hoveredId = target;
+            if (!held) draggingTransparency = false;
             previousLeftSelect = leftSelect;
             previousRightSelect = rightSelect;
             return;
@@ -322,6 +328,11 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
                         layout.isBottomResizeCorner(y) ? 1 : -1);
                 activeGestureHand = hand;
             }
+            case "transparency" -> {
+                activeControlHand = hand;
+                draggingTransparency = true;
+                updateTransparency(x);
+            }
             case "tree-scroll" -> beginScrollGesture(hand, y);
             case "minimize" -> {
                 window.toggleMinimized();
@@ -408,6 +419,7 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
                 if (layout.deleteBanner.contains(x, y)) return "remove-banner";
                 if (layout.deleteAllBanners.contains(x, y)) return "remove-all-banners";
             }
+            if (layout.transparencySlider.contains(x, y)) return "transparency";
             if (layout.bannerText.contains(x, y)) return "banner-text";
             if (layout.russianButton.contains(x, y)) return "language-ru";
             if (layout.englishButton.contains(x, y)) return "language-en";
@@ -482,7 +494,7 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
         } else {
             scrollGrabOffsetY = thumbHeight / 2.0f;
         }
-        activeScrollHand = hand;
+        activeControlHand = hand;
         scrollTreeFromThumb(pointerY);
     }
 
@@ -494,8 +506,16 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
         return Math.max(1, layout.treeViewport.height / ROW_HEIGHT);
     }
 
+    private void updateTransparency(int x) {
+        var slider = layout.transparencySlider;
+        float fraction = Math.clamp((x - slider.x - 12f) / (slider.width - 24), 0f, 1f);
+        int next = Math.round(fraction * UserAppState.MAX_TRANSPARENCY);
+        dirty |= next != transparency;
+        transparency = next;
+    }
+
     private void persistState() {
-        store.save(window.snapshot(selectedId, treeRows.expandedIds(), treeScrollOffset).withLanguage(language));
+        store.save(window.snapshot(selectedId, treeRows.expandedIds(), treeScrollOffset).withLanguage(language).withTransparency(transparency));
     }
 
     private boolean hasTreeOverflow() {

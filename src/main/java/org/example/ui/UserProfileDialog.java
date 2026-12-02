@@ -12,7 +12,7 @@ final class UserProfileDialog {
     private static final Color TEXT = new Color(235, 240, 245, 242);
     private static final Color MUTED = new Color(181, 190, 201, 225);
 
-    void draw(Graphics2D graphics, PanelUiLayout layout, UserProfile profile, String hoveredTarget, boolean localized, boolean placing, String payload, org.example.banner.BannerScene.Status status, boolean hasLibrary) {
+    void draw(Graphics2D graphics, PanelUiLayout layout, UserProfile profile, String hoveredTarget, boolean localized, boolean placing, String payload, org.example.banner.BannerScene.Status status, boolean hasLibrary, int transparency) {
         graphics.setColor(new Color(7, 10, 13, 155));
         graphics.fillRect(0, 0, layout.logicalWidth, layout.pixelHeight);
         int left = 50;
@@ -50,6 +50,17 @@ final class UserProfileDialog {
             y += 70;
         }
 
+        graphics.setColor(TEXT);
+        var slider = layout.transparencySlider;
+        graphics.drawString(Messages.format("profile.transparency", transparency), slider.x, slider.y - 7);
+        int trackY = slider.y + slider.height / 2;
+        int thumbX = slider.x + 12 + Math.round((slider.width - 24) * transparency
+                / (float) org.example.state.UserAppState.MAX_TRANSPARENCY);
+        graphics.setColor(new Color(84, 94, 106));
+        graphics.fillRoundRect(slider.x + 12, trackY - 4, slider.width - 24, 8, 8, 8);
+        graphics.setColor("transparency".equals(hoveredTarget) ? new Color(130, 202, 255) : new Color(84, 161, 234));
+        graphics.fillRoundRect(slider.x + 12, trackY - 4, thumbX - slider.x - 12, 8, 8, 8);
+        graphics.fillOval(thumbX - 12, trackY - 12, 24, 24);
         graphics.setColor(TEXT);
         graphics.drawString(Messages.text("profile.language"), layout.russianButton.x, layout.russianButton.y - 16);
         drawLanguage(graphics, layout.russianButton, "ru", hoveredTarget);
