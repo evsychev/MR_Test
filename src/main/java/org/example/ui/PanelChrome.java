@@ -40,14 +40,7 @@ final class PanelChrome {
             graphics.setColor(new Color(230, 235, 242, 180));
         }
         int buttonCenterY = layout.minimizeButton.y + layout.minimizeButton.height / 2;
-        int minimizeCenterX = layout.minimizeButton.x + layout.minimizeButton.width / 2;
-        int closeCenterX = layout.closeButton.x + layout.closeButton.width / 2;
-        graphics.drawLine(minimizeCenterX - 19, buttonCenterY,
-                minimizeCenterX + 19, buttonCenterY);
-        drawCloseIcon(graphics, closeCenterX, buttonCenterY,
-                "close".equals(hoveredTarget));
-        drawUserIcon(graphics, layout.userButton.x + layout.userButton.width / 2,
-                buttonCenterY, "user-profile".equals(hoveredTarget));
+        drawToolbarIcons(graphics, layout, buttonCenterY, hoveredTarget);
         graphics.setColor(new Color(228, 234, 241, 240));
         graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 34));
         drawPageArrow(graphics, layout.previousPage, -1, page.step(-1) != page, "previous-page".equals(hoveredTarget));
@@ -84,25 +77,31 @@ final class PanelChrome {
         graphics.drawLine(x + direction * 6, y, x - direction * 7, y + 12);
     }
 
-    void drawMinimized(Graphics2D graphics, PanelUiLayout layout, String hoveredTarget) {
+    void drawMinimized(Graphics2D graphics, PanelUiLayout layout, float widthMeters, String hoveredTarget) {
         graphics.setColor(new Color(36, 39, 43, 190));
         graphics.fillRoundRect(layout.panel.x, layout.panel.y,
                 layout.panel.width, layout.panel.height, 30, 30);
-        int centerY = layout.pixelHeight / 2;
-        if ("minimize".equals(hoveredTarget)) {
-            graphics.setColor(new Color(91, 166, 245, 230));
-        } else {
-            graphics.setColor(new Color(230, 235, 242, 220));
+        // The compositor maps the full texture onto a short quad. Keep glyphs square in meters.
+        Graphics2D icons = (Graphics2D) graphics.create();
+        try {
+            icons.translate(0, layout.pixelHeight / 2.0);
+            icons.scale(1, (widthMeters / layout.logicalWidth)
+                    * (layout.pixelHeight / AnchoredWindow.MINIMIZED_HEIGHT_METERS));
+            drawToolbarIcons(icons, layout, 0, hoveredTarget);
+        } finally {
+            icons.dispose();
         }
-        int minimizeCenterX = layout.minimizeButton.x + layout.minimizeButton.width / 2;
-        int closeCenterX = layout.closeButton.x + layout.closeButton.width / 2;
-        int userCenterX = layout.userButton.x + layout.userButton.width / 2;
-        int lineHeight = Math.round(5.0f * AnchoredWindow.EXPANDED_HEIGHT_METERS
-                / AnchoredWindow.MINIMIZED_HEIGHT_METERS);
-        graphics.fillRoundRect(minimizeCenterX - 22, centerY - lineHeight / 2,
-                44, lineHeight, lineHeight, lineHeight);
-        drawCloseIcon(graphics, closeCenterX, centerY, "close".equals(hoveredTarget));
-        drawUserIcon(graphics, userCenterX, centerY, "user-profile".equals(hoveredTarget));
+    }
+
+    private void drawToolbarIcons(Graphics2D graphics, PanelUiLayout layout, int centerY, String hoveredTarget) {
+        int minimizeX = layout.minimizeButton.x + layout.minimizeButton.width / 2;
+        graphics.setColor("minimize".equals(hoveredTarget) ? new Color(91, 166, 245, 240) : FOREGROUND);
+        graphics.setStroke(new BasicStroke(4.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        graphics.drawLine(minimizeX - 19, centerY, minimizeX + 19, centerY);
+        drawCloseIcon(graphics, layout.closeButton.x + layout.closeButton.width / 2, centerY,
+                "close".equals(hoveredTarget));
+        drawUserIcon(graphics, layout.userButton.x + layout.userButton.width / 2, centerY,
+                "user-profile".equals(hoveredTarget));
     }
 
     private void drawCornerMarkers(Graphics2D graphics, PanelUiLayout layout, boolean hovered) {

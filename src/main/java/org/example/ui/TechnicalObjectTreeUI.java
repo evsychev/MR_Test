@@ -127,7 +127,7 @@ public final class TechnicalObjectTreeUI implements AutoCloseable {
     }
 
     private void draw(Graphics2D graphics) {
-        if (lastMinimized) chrome.drawMinimized(graphics, layout, hoveredId);
+        if (lastMinimized) chrome.drawMinimized(graphics, layout, window.widthMeters(), hoveredId);
         else drawWindow(graphics);
         if (userProfileOpen) {
             userProfileDialog.draw(graphics, layout, userProfile, hoveredId, bannerLocalized, placement.hand() >= 0, bannerKeyboard.text(), bannerStatus, library != null);
