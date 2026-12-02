@@ -120,6 +120,7 @@ final class OpenXrSessionRuntime {
 
                 boolean running = false;
                 boolean exiting = false;
+                boolean exitRequested = false;
                 try {
                     XrEventDataBuffer event = XrEventDataBuffer.calloc(stack);
                     while (!exiting) {
@@ -144,6 +145,7 @@ final class OpenXrSessionRuntime {
                                     check(xrEndSession(session), "end OpenXR session");
                                     running = false;
                                     banners.invalidate();
+                                    if (exitRequested) exiting = true;
                                 } else if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING) {
                                     exiting = true;
                                 }
@@ -161,10 +163,16 @@ final class OpenXrSessionRuntime {
                             event.type(XR_TYPE_EVENT_DATA_BUFFER).next(0L);
                             result = xrPollEvent(instance, event);
                         }
+                        if (exiting) break;
                         if (running) {
                             OpenXrFrameLoop.runFrame(session, appSpace, panel,
                                     renderer, passthroughLayer, inputHandler, anchoredWindow, treeUi, banners,
                                     environmentBlendMode);
+                            if (anchoredWindow.closed() && !exitRequested) {
+                                check(xrRequestExitSession(session), "request OpenXR session exit");
+                                exitRequested = true;
+                                LOGGER.info("Window closed; requested OpenXR session exit");
+                            }
                         } else {
                             Thread.sleep(10);
                         }
@@ -172,10 +180,6 @@ final class OpenXrSessionRuntime {
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
                     LOGGER.info("OpenXR frame loop interrupted");
-                } finally {
-                    if (running) {
-                        xrEndSession(session);
-                    }
                 }
             }
         } finally {
